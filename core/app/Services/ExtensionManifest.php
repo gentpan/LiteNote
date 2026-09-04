@@ -15,6 +15,7 @@ final class ExtensionManifest
         'screenshot.png', 'screenshot.jpg', 'screenshot.jpeg',
         'screenshot.webp', 'screenshot.gif', 'screenshot.svg',
     ];
+    private const SCREENSHOT_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'avif'];
 
     /**
      * 解析扩展(主题/插件)的封面图对外 URL,找不到返回 ''。
@@ -28,7 +29,7 @@ final class ExtensionManifest
     {
         $candidates = [];
         $declared = trim((string)($manifest['screenshot'] ?? ''));
-        if ($declared !== '') {
+        if ($declared !== '' && self::isPublicScreenshotPath($declared)) {
             $candidates[] = ltrim($declared, '/');
         }
         foreach (self::SCREENSHOT_NAMES as $name) {
@@ -46,5 +47,28 @@ final class ExtensionManifest
         }
 
         return '';
+    }
+
+    /**
+     * Screenshots must use a canonical root filename or live under assets/ so
+     * every supported web-server policy can expose the same URL safely.
+     */
+    private static function isPublicScreenshotPath(string $path): bool
+    {
+        $path = ltrim(trim($path), '/');
+        if (in_array($path, self::SCREENSHOT_NAMES, true)) {
+            return true;
+        }
+        if (!str_starts_with($path, 'assets/') || str_contains($path, '\\') || str_contains($path, "\0")) {
+            return false;
+        }
+
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || str_starts_with($segment, '.')) {
+                return false;
+            }
+        }
+
+        return in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), self::SCREENSHOT_EXTENSIONS, true);
     }
 }

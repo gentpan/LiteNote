@@ -9,6 +9,7 @@ use App\Core\Response;
 use App\Core\Session;
 use App\Models\User;
 use App\Services\ActionRateLimiter;
+use App\Services\AuthSession;
 use App\Services\Mailer;
 
 /**
@@ -160,13 +161,7 @@ final class AuthController
         ], 'id = :id', ['id' => $user->id]);
 
         $fresh = User::find((int) $user->id) ?: $user;
-        Session::set('admin_user', [
-            'id'       => $fresh->id,
-            'username' => $fresh->username,
-            'nickname' => $fresh->nickname,
-            'role'     => 'reader',
-            'status'   => 1,
-        ]);
+        Session::set('admin_user', AuthSession::payload($fresh, 'reader'));
         Session::regenerate();
 
         Response::redirect('/?verified=1');

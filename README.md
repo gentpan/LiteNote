@@ -2,7 +2,7 @@
 
 **基于 PHP 8.5 与 SQLite 的轻量自托管个人发布系统。**
 
-一套代码，覆盖博客、短动态、音乐分享、X 卡片、评论与 RSS。生产环境无需 Composer，上传即可运行；后台功能完整，适合个人站点长期维护与二次开发。
+一套代码，覆盖博客、短动态、音乐分享、X 卡片、评论与 RSS。生产环境无需 Composer，推荐直接使用 FrankenPHP；后台功能完整，适合个人站点长期维护与二次开发。
 
 [在线演示](https://litenote.io) · [问题反馈](https://github.com/gentpan/LiteNote/issues)
 
@@ -17,7 +17,7 @@
 
 | 特点 | 说明 |
 |------|------|
-| **部署简单** | 单文件 SQLite，无 MySQL/Redis 依赖；Caddy / Nginx + PHP-FPM 即可 |
+| **部署简单** | 单文件 SQLite，无 MySQL/Redis 依赖；内置安全的 FrankenPHP 配置 |
 | **生产零 Composer** | 核心代码自包含，服务器不必安装 `vendor/` |
 | **后台完整** | 文章、页面、分类、评论、音乐、友链、附件、主题、插件、设置一应俱全 |
 | **数据与源码分离** | `runtime/`、`uploads/` 本地保留，Git 只跟踪代码 |
@@ -61,6 +61,7 @@
 | 层级 | 选型 |
 |------|------|
 | 运行时 | PHP 8.5+ |
+| Web 服务 | FrankenPHP（推荐）· Apache 2.4（需启用 `.htaccess`） |
 | 数据库 | SQLite 3（WAL + FTS5 全文搜索） |
 | 架构 | 自研 MVC · 路由 · 中间件 · 服务层 |
 | 模板 | 编译型模板引擎 |
@@ -77,7 +78,7 @@
 - 扩展：**pdo**、**pdo_sqlite**、**sqlite3**（必需）
 - **FTS5**（推荐，全文搜索；缺失时降级为 LIKE）
 - **GD**（推荐，验证码与图片处理）
-- Web 服务器将请求转发至 `index.php`
+- FrankenPHP（推荐），或能严格执行本仓库访问规则的 Web 服务器
 
 ### 本地运行
 
@@ -92,21 +93,68 @@ php -S 127.0.0.1:5555 index.php
 
 浏览器访问 `http://127.0.0.1:5555`，后台入口 `/admin`。
 
-首次部署会从种子库复制默认数据；初始账号见 `runtime/storage/.initial-admin-password`（若存在），默认可能是 `admin / admin123` — **请立即修改密码并绑定 Passkey**。
+首次部署会从种子库复制默认数据，并为管理员生成随机的一次性初始密码。凭据仅写入 `runtime/storage/.initial-admin-password`（权限应为 `0600`），**不存在 `admin123` 之类的固定默认密码**。从含有旧版已知默认密码的版本升级时，系统只会自动轮换该已知默认账号，并使旧后台会话失效；已经由用户设置的密码绝不会被自动改动。管理员首次成功登录后系统会自动删除该凭据文件；随后请立即修改密码并绑定 Passkey。
 
-### 生产部署（简要）
+### 生产部署：FrankenPHP（推荐）
+
+仓库中的 [`Caddyfile`](Caddyfile) 是可直接使用的安全配置，不是宽泛的静态目录示例。它只公开明确列出的 CSS、JavaScript、图片、字体与上传格式；`.env`、`.git/`、`runtime/`、源码、直接 PHP 路径以及异常编码路径都会在进入 PHP 前返回 `404`。
 
 ```bash
-# 1. 构建并上传代码（排除 .env、database.sqlite、uploads 等运行时数据）
+# 1. 构建并上传代码；更新时始终保留 .env、runtime/ 与 uploads/
 npm install && npm run deploy:assets
 
-# 2. 服务器上设置 .env（APP_URL、APP_KEY、APP_DEBUG=false）
+# 2. 首次部署时创建生产配置；更新时绝不覆盖已有 .env
+test -e .env || cp .env.example .env
+# 至少设置 APP_URL、随机 APP_KEY、APP_DEBUG=false
+# 可用 `openssl rand -hex 32` 生成 APP_KEY；不要把真实 .env 提交到 Git
+chmod 600 .env
 
-# 3. 目录权限
-chown -R www-data:www-data runtime uploads
+# 3. 只给运行时目录写权限（服务用户按实际安装调整）
+chown -R frankenphp:frankenphp runtime uploads
+
+# 4. 部署前拒绝公开目录中的符号链接（防止链接指向私有文件）
+./scripts/check-public-tree-symlinks.sh /srv/litenote
+
+# 5. 校验配置；环境变量同时决定域名和项目根目录
+LITENOTE_ADDRESS=www.example.com LITENOTE_ROOT=/srv/litenote \
+  frankenphp validate --config /srv/litenote/Caddyfile
+
+LITENOTE_ADDRESS=www.example.com LITENOTE_ROOT=/srv/litenote \
+  frankenphp run --config /srv/litenote/Caddyfile
 ```
 
-推荐使用 **Caddy** 或 **Nginx + PHP-FPM**。若前面还有 CDN/反代，可在 `.env` 配置 `TRUSTED_PROXIES`。
+把上述环境变量写入 systemd 服务后，访问规则只需安装一次，并不需要每次发布手动隐藏数据文件。代码更新后执行配置校验并平滑重载即可。如果机器使用集中式 `/etc/frankenphp/Caddyfile`，应复制或 `import` 仓库配置中的同等路由；仅更新 Git 仓库不会自动修改外部服务配置。
+
+> [!WARNING]
+> 不要在项目根目录使用裸 `php_server`、裸 `file_server`，也不要添加“真实文件一律直接返回”的规则。这些便捷配置会让 `.env`、SQLite、日志、导入数据和一次性管理员凭据可被公网下载。本项目使用 FrankenPHP 的低层 `php` 处理器，只有内部重写后的 `/index.php` 与 `/admin/index.php` 可以执行。
+
+若前面还有 CDN 或反向代理，可在 `.env` 配置 `TRUSTED_PROXIES`。代理层可以额外拦截敏感路径，但不能替代源站规则。
+
+### Apache 2.4
+
+Apache 部署使用仓库根目录的 [`.htaccess`](.htaccess) 和 `uploads/.htaccess`。虚拟主机必须已经正确配置 PHP-FPM/FastCGI 或受支持的 PHP handler；只有 Apache 而没有 PHP handler 会把 `index.php` 当文本返回，造成源码泄露。除此之外还必须启用 `mod_rewrite`、`mod_authz_core`、`mod_headers`，并明确允许覆盖规则：
+
+```apache
+DocumentRoot /srv/litenote
+
+<Directory /srv/litenote>
+    AllowOverride All
+    Options -Indexes -MultiViews
+    Require all granted
+</Directory>
+```
+
+LiteNote 当前没有独立的 `public/` 目录，因此必须把 `/srv/litenote` 设为专用站点根目录，并严格加载随仓库提供的访问规则；不能把它放在一个会绕过 `.htaccess` 的通用静态目录中。若不能确认 PHP handler 与 `AllowOverride` 都正确生效，请直接使用推荐的 FrankenPHP；不要上线 Apache 配置。
+
+### 上线后验证
+
+每台新服务器、Web 服务配置变更以及反向代理变更后，运行：
+
+```bash
+./scripts/check-deployment-security.sh https://www.example.com /srv/litenote
+```
+
+脚本会先确认公开目录中没有可逃逸站点根目录的符号链接，再检查主页与公开资源的状态、Content-Type 和正文特征（并明确检查没有返回 `<?php` 源码），同时验证 `.env`、Git 元数据、SQLite、初始管理员凭据、源码、直接 PHP 路径和编码绕过均返回 `4xx`。把符号链接检查加入 systemd 的 `ExecStartPre` 或部署脚本后，它会在每次启动/发布时自动执行，无需用户手工逐文件判断。如果检查失败，不要上线。
 
 ---
 
@@ -178,10 +226,13 @@ vendor/bin/phpunit        # 运行测试
 ## 安全提示
 
 - 生产环境必须设置强随机 `APP_KEY`
-- 首次登录后修改默认密码，并绑定 Passkey
+- 系统没有固定默认管理员密码；首次成功登录会自动删除一次性凭据文件，随后立即轮换密码并绑定 Passkey
+- 使用仓库提供的安全 `Caddyfile`，或确保 Apache 确实加载 `.htaccess`；应用代码本身无法阻止配置错误的静态服务器读取磁盘文件
+- `.env`、`runtime/`、`uploads/` 必须在代码更新时原地保留，且不得进入 Git、发布包或公开备份目录
+- 部署或代理配置变更后运行 `scripts/check-deployment-security.sh`
 - OAuth / S3 等敏感凭据使用 `APP_KEY` 加密存储
 - 公开 Activity API 默认可读但剥离 `metadata`；需要保护时设置 `ACTIVITY_API_TOKEN`
-- 上传目录已包含 `.htaccess` 禁止脚本执行
+- 上传目录使用扩展名白名单，Apache 下另有 `.htaccess` 禁止脚本处理器与双扩展脚本名
 
 ---
 

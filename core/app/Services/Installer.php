@@ -19,6 +19,11 @@ use App\Enums\Toggle;
 
 final class Installer
 {
+    // Exact bcrypt value shipped by legacy LiteNote seeds. Matching this
+    // signature is cheap and distinguishes the old seed from a user who later
+    // chose the same plaintext (bcrypt salts make that hash different).
+    private const LEGACY_DEFAULT_PASSWORD_HASH = '$2y$12$LEaB9SF99cWAk2jKkNKEXeJK3y.2VnhTQFazeJV4qS2J4ZtRYySXC';
+
     public static function isInstalled(): bool
     {
         $path = Config::get('database.sqlite');
@@ -72,22 +77,119 @@ final class Installer
 
     public static function ensureDefaultAdmin(): void
     {
-        if (\App\Models\User::count() > 0) {
-            return;
-        }
-        $password = self::randomPassword(16);
-        $user = new \App\Models\User([
-            'username' => 'admin',
-            'password' => password_hash($password, PASSWORD_DEFAULT),
-            'email'    => 'admin@example.com',
-            'nickname' => '管理员',
-            'role'     => 'admin',
-            'status'   => 1,
-        ]);
-        $user->save();
+        $db = null;
+        $ownsTransaction = false;
+        $user = null;
+        $legacyRotation = false;
+        try {
+            $db = \App\Models\User::db();
+            if ($db->pdo()->inTransaction()) {
+                throw new SecurityInitializationException(
+                    '管理员凭据初始化不能加入外层数据库事务'
+                );
+            }
+            $ownsTransaction = true;
+            $db->beginTransaction();
 
-        $path = dirname((string) Config::get('database.sqlite')) . '/.initial-admin-password';
-        @file_put_contents($path, "用户名: admin\n密码: {$password}\n请登录后立即修改密码。\n");
+            if (\App\Models\User::count() > 0) {
+                $legacyUser = self::knownDefaultAdmin();
+                if ($legacyUser !== null) {
+                    $legacyRotation = true;
+                    $user = self::rotateKnownDefaultAdmin($legacyUser);
+                }
+                if ($ownsTransaction) {
+                    $db->commit();
+                }
+                if ($legacyRotation) {
+                    error_log('LiteNote security: 已轮换旧版已知默认管理员密码；新凭据仅保存在受保护的初始凭据文件中。');
+                }
+                return;
+            }
+
+            $password = self::randomPassword();
+            $user = new \App\Models\User([
+                'username' => 'admin',
+                'password' => password_hash($password, PASSWORD_DEFAULT),
+                'email'    => 'admin@example.com',
+                'nickname' => '管理员',
+                'role'     => 'admin',
+            ]);
+            $user->save();
+            InitialAdminCredential::write($user, $password);
+
+            if ($ownsTransaction) {
+                $db->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $db !== null) {
+                try {
+                    if ($db->pdo()->inTransaction()) {
+                        $db->rollBack();
+                    }
+                } catch (\Throwable $cleanupError) {
+                    error_log('LiteNote security rollback failed: ' . $cleanupError->getMessage());
+                }
+            }
+            if ($user !== null) {
+                try {
+                    InitialAdminCredential::removeForUser($user);
+                } catch (\Throwable $cleanupError) {
+                    error_log('LiteNote credential cleanup failed: ' . $cleanupError->getMessage());
+                }
+            }
+            if ($e instanceof SecurityInitializationException) {
+                throw $e;
+            }
+            throw new SecurityInitializationException(
+                '无法验证或建立安全的管理员凭据状态',
+                0,
+                $e
+            );
+        }
+    }
+
+    /**
+     * Upgrade only the administrator shipped by older LiteNote seeds with the
+     * publicly known admin123 password. User-chosen passwords are untouched.
+     */
+    private static function knownDefaultAdmin(): ?\App\Models\User
+    {
+        $rows = \App\Models\User::db()->fetchAll(
+            'SELECT * FROM users WHERE role = :role AND password = :password LIMIT 2',
+            [':role' => 'admin', ':password' => self::LEGACY_DEFAULT_PASSWORD_HASH]
+        );
+        if ($rows === []) {
+            return null;
+        }
+        if (count($rows) > 1) {
+            throw new SecurityInitializationException('检测到多个旧版已知默认管理员账号，已拒绝继续启动');
+        }
+
+        return new \App\Models\User($rows[0]);
+    }
+
+    private static function rotateKnownDefaultAdmin(\App\Models\User $user): \App\Models\User
+    {
+        $password = self::randomPassword();
+        $hash = password_hash($password, PASSWORD_DEFAULT);
+        $updated = \App\Models\User::db()->update(
+            'users',
+            ['password' => $hash, 'updated_at' => date('Y-m-d H:i:s')],
+            'id = :id AND username = :username AND role = :role AND password = :password',
+            [
+                ':id' => (int) $user->id,
+                ':username' => (string) $user->username,
+                ':role' => 'admin',
+                ':password' => self::LEGACY_DEFAULT_PASSWORD_HASH,
+            ]
+        );
+        if ($updated !== 1) {
+            throw new \RuntimeException('旧版默认管理员记录已被并发修改');
+        }
+
+        $user->password = $hash;
+        InitialAdminCredential::write($user, $password);
+        return $user;
     }
 
     /**
@@ -141,15 +243,10 @@ final class Installer
 MD;
     }
 
-    private static function randomPassword(int $length = 16): string
+    private static function randomPassword(): string
     {
-        $chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*-_=+';
-        $max = strlen($chars) - 1;
-        $password = '';
-        for ($i = 0; $i < $length; $i++) {
-            $password .= $chars[random_int(0, $max)];
-        }
-        return $password;
+        // 18 个 CSPRNG 字节编码为 24 个 URL-safe 字符，约 144 bit 熵。
+        return rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
     }
 
     public static function install(): array

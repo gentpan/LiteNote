@@ -1,27 +1,77 @@
-Options -Indexes
-RewriteEngine On
+Options -Indexes -MultiViews
 
-# Block private application directories when the document root is the project root.
-RewriteRule ^(core|runtime)(/|$) - [F,L]
-RewriteRule ^(config\.php|Caddyfile|README\.md|CHANGELOG\.md)$ - [F,L]
-RewriteRule ^\.(?!well-known/) - [F,L]
-
-# Let real public assets be served by Apache.
-RewriteCond %{REQUEST_FILENAME} -f [OR]
-RewriteCond %{REQUEST_FILENAME} -d
-RewriteRule ^ - [L]
-
-# Everything else goes through the root front controller.
-RewriteRule ^ index.php [QSA,L]
-
-<IfModule mod_headers.c>
-    Header set X-Content-Type-Options "nosniff"
-    Header set X-Frame-Options "SAMEORIGIN"
-    Header set Referrer-Policy "strict-origin-when-cross-origin"
+<IfModule mod_dir.c>
+    DirectoryIndex disabled
 </IfModule>
 
-<FilesMatch "\.(sqlite|sqlite3|md|log|ini|sh|env)$">
-    Require all denied
+RewriteEngine On
+
+# Apache decodes paths before RewriteRule matching. Inspect the original
+# request line as well, so encoded traversal/separator variants cannot select
+# a different filesystem path than the rules below inspected.
+RewriteCond %{THE_REQUEST} "\s/+[^?\ ]*(?:%00|%2e|%2f|%5c|%25|\\)" [NC]
+RewriteRule ^ - [R=404,END]
+
+# Requests may never select a PHP entry point. Internal rewrites below are
+# unaffected because THE_REQUEST retains the visitor's original request.
+RewriteCond %{THE_REQUEST} "\s/+[^?\ ]*\.php[0-9]*(?:[/?\ ]|$)" [NC]
+RewriteRule ^ - [R=404,END]
+
+# Allow an existing ACME HTTP-01 token, while keeping every other dot-path
+# private. (Most modern Caddy/FrankenPHP setups handle ACME before this file.)
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^\.well-known/acme-challenge/[A-Za-z0-9_-]+$ - [END]
+RewriteRule "(^|/)\." - [R=404,END]
+
+# Private application trees and project metadata are never public.
+RewriteRule "^(?:core|runtime|tests|scripts|vendor|node_modules)(?:/|$)" - [R=404,END,NC]
+RewriteRule "^(?:config\.php|Caddyfile|composer\.(?:json|lock)|package(?:-lock)?\.json|phpunit\.xml|README\.md|CHANGELOG\.md|LICENSE)$" - [R=404,END,NC]
+RewriteRule "(^|/)[^/]*\.(?:php[0-9]*|phtml|phar|inc|sqlite3?|db|sql|log|ini|pem|key|bak|backup|old|orig|swp)(?:\.|/|$)" - [R=404,END,NC]
+
+# Serve only existing, explicitly allowlisted application assets.
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule "^(?:admin/assets/.+\.(?:css|js|mjs|map|jpe?g|png|gif|webp|avif|svg|ico|xml|json|webmanifest|txt|lrc|woff2?|ttf|otf|eot)|(?:themes|plugins)/[a-z0-9_-]+/(?:assets/.+\.(?:css|js|mjs|map|jpe?g|png|gif|webp|avif|svg|ico|xml|json|webmanifest|txt|lrc|woff2?|ttf|otf|eot)|screenshot\.(?:jpe?g|png|gif|webp|svg)))$" - [END,NC]
+
+# Serve only upload formats accepted by LiteNote. Executable/markup formats
+# are deliberately not included. uploads/.htaccess adds another safety layer.
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule "^uploads/.+\.(?:jpe?g|png|gif|webp|mp3|m4a|wav|ogg|flac|aac|lrc|mp4|webm|mov|m4v|avi|mkv|pdf|zip|txt|md)$" - [END,NC]
+
+# A request inside a static tree that missed the allowlist must not fall back
+# to the application-level asset server.
+RewriteRule "^(?:admin/assets|themes|plugins|uploads)(?:/|$)" - [R=404,END,NC]
+
+# Only these internal rewrites execute PHP.
+RewriteRule ^admin(?:/|$) admin/index.php [QSA,END]
+RewriteRule ^ index.php [QSA,END]
+
+<IfModule mod_headers.c>
+    Header always unset X-Powered-By
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+</IfModule>
+
+# Defense in depth if another rewrite layer is introduced later.
+<FilesMatch "(?i)^(?:config\.php|Caddyfile|composer\.(?:json|lock)|package(?:-lock)?\.json|phpunit\.xml|README\.md|CHANGELOG\.md|LICENSE|\.env.*|\.user\.ini|\.htaccess)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+<FilesMatch "(?i)\.(?:sqlite3?|db|sql|log|ini|pem|key|bak|backup|old|orig|swp)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
 </FilesMatch>
 
 <IfModule mod_expires.c>

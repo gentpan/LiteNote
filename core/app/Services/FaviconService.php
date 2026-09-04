@@ -32,7 +32,7 @@ final class FaviconService
         $version = self::version();
         $tags = [];
         if (is_file(self::abs('favicon.svg'))) {
-            $tags[] = '<link rel="icon" type="image/svg+xml" href="' . self::e(self::url('favicon.svg', $version)) . '">';
+            $tags[] = '<link rel="icon" type="image/svg+xml" href="' . self::e(self::rootUrl('favicon.svg', $version)) . '">';
         }
 
         if (is_file(self::abs('favicon.ico'))) {
@@ -88,7 +88,7 @@ final class FaviconService
         $preview = self::ADMIN_ICON;
         foreach (['apple-touch-icon.png', 'android-chrome-192x192.png', 'favicon.svg'] as $file) {
             if (is_file(self::abs($file))) {
-                $preview = self::url($file, $version);
+                $preview = self::rootUrl($file, $version);
                 break;
             }
         }
@@ -162,7 +162,7 @@ final class FaviconService
     {
         $title = trim($siteTitle) !== '' ? trim($siteTitle) : 'LiteNote';
         $icons = $svgOnly ? [
-            ['src' => self::DIR . '/favicon.svg', 'sizes' => 'any', 'type' => 'image/svg+xml'],
+            ['src' => '/favicon.svg', 'sizes' => 'any', 'type' => 'image/svg+xml'],
         ] : [
             ['src' => '/android-chrome-192x192.png', 'sizes' => '192x192', 'type' => 'image/png', 'purpose' => 'any maskable'],
             ['src' => '/android-chrome-512x512.png', 'sizes' => '512x512', 'type' => 'image/png', 'purpose' => 'any maskable'],
@@ -324,6 +324,7 @@ final class FaviconService
     {
         return match ($file) {
             'favicon.ico' => '/favicon.ico?v=' . $version,
+            'favicon.svg' => '/favicon.svg?v=' . $version,
             'site.webmanifest' => '/site.webmanifest?v=' . $version,
             'apple-touch-icon.png' => '/apple-touch-icon.png?v=' . $version,
             'android-chrome-192x192.png' => '/android-chrome-192x192.png?v=' . $version,

@@ -6,6 +6,7 @@ namespace App\Middleware;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
+use App\Services\AuthSession;
 
 /**
  * 后台鉴权中间件
@@ -14,11 +15,7 @@ final class AdminAuth
 {
     public function handle(Request $request): bool
     {
-        $user = Session::get('admin_user');
-        $valid = is_array($user)
-            && ($user['role'] ?? '') === 'admin'
-            && (int)($user['status'] ?? 1) === 1;
-        if (!$valid) {
+        if (AuthSession::admin() === null) {
             Session::destroy();
             if ($request->isAjax()) {
                 Response::json(['error' => 'Unauthorized'], 401);

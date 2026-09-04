@@ -9,6 +9,8 @@ use App\Core\Response;
 use App\Core\Session;
 use App\Core\View;
 use App\Models\User;
+use App\Services\AuthSession;
+use App\Services\InitialAdminCredential;
 use App\Services\LoginRateLimiter;
 use App\Services\Mailer;
 
@@ -76,16 +78,13 @@ class AuthController
             'last_login_ip' => $ip,
         ], 'id = :id', ['id' => $user->id]);
 
-        Session::set('admin_user', [
-            'id'       => $user->id,
-            'username' => $user->username,
-            'nickname' => $user->nickname,
-            'role'     => $role,
-            'status'   => isset($user->status) ? (int) $user->status : 1,
-        ]);
+        Session::set('admin_user', AuthSession::payload($user, $role));
         Session::regenerate();
 
         $isAdmin = $role === 'admin';
+        if ($isAdmin) {
+            InitialAdminCredential::removeForUser($user);
+        }
         $redirect = $isAdmin ? '/admin' : '/';
         $identity = \App\Controllers\Front\AuthController::identityPayload($user);
 
@@ -198,11 +197,15 @@ class AuthController
             Response::redirect('/admin/reset?token=' . urlencode($token));
         }
 
-        User::db()->update('users', [
+        $initialPasswordHash = (string) $user->password;
+        $updated = User::db()->update('users', [
             'password'         => password_hash($password, PASSWORD_DEFAULT),
             'reset_token'      => null,
             'reset_expires_at' => null,
         ], 'id = :id', ['id' => $user->id]);
+        if ($updated > 0 && $user->isAdmin()) {
+            InitialAdminCredential::removeForUser($user, $initialPasswordHash);
+        }
 
         Session::flash('reset_success', '密码已重置,请用新密码登录。');
         Response::redirect('/?login=1&password_changed=1');
