@@ -1,33 +1,106 @@
-http://127.0.0.1:5555 {
-	root * .
+# LiteNote's secure-by-default FrankenPHP configuration.
+#
+# Local development (defaults to http://127.0.0.1:5555):
+#   frankenphp run --config Caddyfile
+#
+# Production example:
+#   LITENOTE_ADDRESS=www.example.com LITENOTE_ROOT=/srv/litenote \
+#     frankenphp run --config /srv/litenote/Caddyfile
+#
+# Do not replace this with a bare `php_server` or a project-root `file_server`.
+# Both serve existing files automatically, which can expose .env, SQLite data,
+# logs, source files, and one-time administrator credentials.
+
+{$LITENOTE_ADDRESS:http://127.0.0.1:5555} {
+	root * {$LITENOTE_ROOT:.}
 	encode zstd gzip
 
-	@private {
-		path /core/* /runtime/* /.env* /config.php /Caddyfile
-		path /README.md /CHANGELOG.md
-	}
-	handle @private {
-		respond 404
-	}
-
-	@publicAssets {
-		path /admin/assets/* /themes/* /plugins/* /uploads/*
-	}
-	handle @publicAssets {
-		file_server
+	header {
+		-Server
+		-X-Powered-By
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 	}
 
-	@admin {
-		path /admin /admin/*
-	}
-	handle @admin {
-		rewrite * /admin/index.php
-		php_fastcgi 127.0.0.1:9000
-	}
+	route {
+		# Reject encoded separators, dots, NULs, backslashes, and a second
+		# encoding layer before Caddy normalizes the path. Normal routes do not
+		# need these encodings, and rejecting them closes alternate-path bypasses.
+		@unsafeEncoding vars_regexp unsafeEncoding {orig_uri} (?i)^[^?]*(?:%00|%2e|%2f|%5c|%25|\\)
+		respond @unsafeEncoding 404
 
-	handle {
-		try_files {path} /index.php
-		php_fastcgi 127.0.0.1:9000
-		file_server
+		# Dot-files, application internals, runtime data, build metadata, and
+		# server configuration are never public resources.
+		@hidden {
+			path_regexp hiddenPath (?:^|/)\.[^/]*(?:/|$)
+			not path /.well-known/acme-challenge/*
+		}
+		respond @hidden 404
+
+		@private {
+			path /core /core/*
+			path /runtime /runtime/*
+			path /tests /tests/*
+			path /scripts /scripts/*
+			path /vendor /vendor/*
+			path /node_modules /node_modules/*
+			path /config.php /Caddyfile
+			path /composer.json /composer.lock
+			path /package.json /package-lock.json
+			path /phpunit.xml /README.md /CHANGELOG.md /LICENSE
+		}
+		respond @private 404
+
+		# Never execute a PHP-like path selected by the visitor. Only the two
+		# explicit rewrites at the end of this route may enter FrankenPHP.
+		@sensitivePath path_regexp sensitivePath (?i)(?:^|/)[^/]*\.(?:php[0-9]*|phtml|phar|inc|sqlite3?|db|sql|log|ini|pem|key|bak|backup|old|orig|swp)(?:\.|/|$)
+		respond @sensitivePath 404
+
+		# Application-owned static files: only existing files, trusted roots,
+		# and browser-safe asset extensions are served directly.
+		@appAssets {
+			method GET HEAD
+			path_regexp appAssets (?i)^/(?:admin/assets/.+\.(?:css|js|mjs|map|jpe?g|png|gif|webp|avif|svg|ico|xml|json|webmanifest|txt|lrc|woff2?|ttf|otf|eot)|(?:themes|plugins)/[a-z0-9_-]+/(?:assets/.+\.(?:css|js|mjs|map|jpe?g|png|gif|webp|avif|svg|ico|xml|json|webmanifest|txt|lrc|woff2?|ttf|otf|eot)|screenshot\.(?:jpe?g|png|gif|webp|svg)))$
+			file
+		}
+		handle @appAssets {
+			header Cache-Control "public, max-age=604800"
+			file_server
+		}
+
+		# User uploads use LiteNote's supported download formats (plus generated
+		# favicon ICO files). Script, markup, executable, and server-side
+		# configuration formats are absent.
+		@uploadAssets {
+			method GET HEAD
+			path_regexp uploadAssets (?i)^/uploads/.+\.(?:jpe?g|png|gif|webp|mp3|m4a|wav|ogg|flac|aac|lrc|mp4|webm|mov|m4v|avi|mkv|pdf|zip|txt|md)$
+			file
+		}
+		handle @uploadAssets {
+			header Cache-Control "public, max-age=2592000"
+			file_server
+		}
+
+		# Never let the PHP-level asset fallback broaden the web-server allowlist.
+		@reservedAssetTrees {
+			path /admin/assets /admin/assets/*
+			path /themes /themes/*
+			path /plugins /plugins/*
+			path /uploads /uploads/*
+		}
+		respond @reservedAssetTrees 404
+
+		@admin path /admin /admin/*
+		handle @admin {
+			rewrite * /admin/index.php
+			php
+		}
+
+		handle {
+			rewrite * /index.php
+			php
+		}
 	}
 }

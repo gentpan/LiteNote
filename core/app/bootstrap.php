@@ -65,7 +65,7 @@ if (Config::get('app.debug', false)) {
 Session::start();
 
 // 首次部署:本地还没有数据库时,从模板库复制一份默认数据,实现"上传即用"。
-// - 模板库 database.default.sqlite 随仓库分发(含表结构 + 默认管理员 + 示例数据);
+// - 模板库 database.default.sqlite 随仓库分发(含表结构 + 示例数据，不含账号);
 // - live 库 database.sqlite 被 git 忽略,每个部署各自独立;
 // - 部署后请查看 runtime/storage/.initial-admin-password 获取随机初始密码。
 $__dbPath = (string) Config::get('database.sqlite');
@@ -86,11 +86,28 @@ if (is_file(Config::get('database.sqlite'))) {
         \App\Services\Installer::ensureUserAuthColumns();
         \App\Services\Installer::ensureDefaultAdmin();
         \App\Services\Installer::ensureWelcomePostContent();
+        // Old seeds may predate the publishing flags used by the FTS rebuild.
+        // Reconcile those columns before SearchIndexService queries them.
+        \App\Models\Post::ensurePublishingOptionsSchema();
         \App\Services\MigrationRunner::run();
         \App\Services\SearchIndexService::install();
         \App\Services\ArticleFontService::ensureDefaults();
+    } catch (\App\Services\SecurityInitializationException $e) {
+        error_log('LiteNote bootstrap security failure: ' . $e->getMessage() . '; ' . $e->getPrevious()?->getMessage());
+        $publicMessage = 'LiteNote 安全初始化失败，请检查 runtime/storage 的写入权限后重试。';
+        if (PHP_SAPI === 'cli') {
+            fwrite(STDERR, $publicMessage . PHP_EOL);
+            exit(1);
+        }
+        http_response_code(503);
+        if (!headers_sent()) {
+            header('Content-Type: text/plain; charset=utf-8');
+            header('Retry-After: 300');
+        }
+        echo $publicMessage;
+        exit(1);
     } catch (\Throwable $e) {
-        error_log('LiteNote bootstrap: 默认管理员创建失败: ' . $e->getMessage());
+        error_log('LiteNote bootstrap: 数据库初始化或升级失败: ' . $e->getMessage());
     }
 }
 
@@ -118,24 +135,18 @@ $currentAdmin = null;
 $currentMember = null;
 try {
     $sessionUser = Session::get('admin_user');
-    $userId = is_array($sessionUser) ? (int) ($sessionUser['id'] ?? 0) : 0;
-    if ($userId > 0) {
-        $sessionRole = (string) ($sessionUser['role'] ?? '');
-        $loaded = \App\Models\User::find($userId);
-        if ($loaded) {
-            $role = (string) ($loaded->role ?: $sessionRole);
-            if ($role === 'admin') {
-                $currentAdmin = $loaded;
-            } else {
-                // 前台不再提供普通用户账号；旧读者会话按访客评论身份处理。
-                Session::forget('admin_user');
-            }
-        }
+    $loaded = \App\Services\AuthSession::user();
+    if ($loaded !== null && $loaded->isAdmin()) {
+        $currentAdmin = $loaded;
+    } elseif ($loaded !== null || is_array($sessionUser)) {
+        // 前台账号已移除；旧读者、伪造、停用或密码已失效的会话一律关闭。
+        Session::forget('admin_user');
     }
 } catch (\Throwable) {
     // 数据库未就绪时静默忽略
     $currentAdmin = null;
     $currentMember = null;
+    Session::forget('admin_user');
 }
 View::share('currentAdmin', $currentAdmin);
 View::share('currentMember', $currentMember);

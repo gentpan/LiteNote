@@ -23,6 +23,7 @@ use App\Controllers\Front\MailController;
 use App\Controllers\Front\TelegramController;
 use App\Controllers\Api\ActivityApiController;
 use App\Middleware\ActivityApiAuthMiddleware;
+use App\Middleware\AdminAuth;
 // 首页
 $router->get('/',                 [HomeController::class, 'index']);
 $router->get('/home/feed',        [HomeController::class, 'feed']);
@@ -41,9 +42,9 @@ $router->get('/category/{slug}',  [CategoryController::class, 'show']);
 // 滔客
 $router->get('/activity',         [ActivityController::class, 'index']);
 $router->get('/talk',             [TalkController::class, 'index']);
-$router->post('/talk/publish',    [TalkController::class, 'publish']);
-$router->get('/talk/weather',     [TalkController::class, 'weather']);
-$router->post('/talk/upload-image', [TalkController::class, 'uploadImage']);
+$router->post('/talk/publish',    [TalkController::class, 'publish'], [AdminAuth::class]);
+$router->get('/talk/weather',     [TalkController::class, 'weather'], [AdminAuth::class]);
+$router->post('/talk/upload-image', [TalkController::class, 'uploadImage'], [AdminAuth::class]);
 $router->post('/talk/{id}/like',  [TalkController::class, 'like']);
 
 // 音乐

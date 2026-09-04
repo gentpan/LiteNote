@@ -8,6 +8,7 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
 use App\Models\User;
+use App\Services\AuthSession;
 use App\Services\PasskeyService;
 use App\Services\WebAuthn\WebAuthnVerifier;
 
@@ -98,17 +99,9 @@ final class PasskeyController
 
     private function requireVerifiedSessionUser(): User
     {
-        $session = Session::get('admin_user');
-        $id = is_array($session) ? (int) ($session['id'] ?? 0) : 0;
-        if ($id <= 0) {
+        $user = AuthSession::user();
+        if ($user === null) {
             Response::json(['success' => false, 'message' => '请先登录'], 401);
-        }
-        $user = User::find($id);
-        if (!$user || !$user->isActive()) {
-            Response::json(['success' => false, 'message' => '账号无效'], 403);
-        }
-        if (!$user->isEmailVerified()) {
-            Response::json(['success' => false, 'message' => '请先完成邮箱验证'], 403);
         }
         // 管理员请走后台绑定；此处主要服务读者，也允许 admin 在前台绑（无害）
         return $user;

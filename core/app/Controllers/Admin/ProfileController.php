@@ -10,6 +10,7 @@ use App\Core\Session;
 use App\Core\View;
 use App\Models\User;
 use App\Services\ImageUploadService;
+use App\Services\InitialAdminCredential;
 use App\Services\PasskeyService;
 
 class ProfileController
@@ -119,8 +120,12 @@ class ProfileController
             Session::flash('error', '两次新密码不一致');
             Response::redirect('/admin/profile');
         }
+        $initialPasswordHash = (string) $user->password;
         $user->password = password_hash($new, PASSWORD_DEFAULT);
-        $user->save();
+        $saved = $user->save();
+        if ($saved && $user->isAdmin()) {
+            InitialAdminCredential::removeForUser($user, $initialPasswordHash);
+        }
         Session::destroy();
         Response::redirect('/?login=1&password_changed=1');
     }

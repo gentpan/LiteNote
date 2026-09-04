@@ -8,6 +8,8 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
 use App\Models\User;
+use App\Services\AuthSession;
+use App\Services\InitialAdminCredential;
 use App\Services\PasskeyService;
 use App\Services\WebAuthn\WebAuthnVerifier;
 
@@ -197,15 +199,13 @@ class PasskeyController
             'last_login_ip' => $request->ip,
         ], 'id = :id', ['id' => $user->id]);
 
-        Session::set('admin_user', [
-            'id' => $user->id,
-            'username' => $user->username,
-            'nickname' => $user->nickname,
-            'role' => $role,
-            'status' => isset($user->status) ? (int) $user->status : 1,
-        ]);
+        Session::set('admin_user', AuthSession::payload($user, $role));
         Session::forget('passkey_login_challenge');
         Session::regenerate();
+
+        if ($role === 'admin') {
+            InitialAdminCredential::removeForUser($user);
+        }
 
         Response::json([
             'success' => true,

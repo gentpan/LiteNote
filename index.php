@@ -14,12 +14,18 @@ require_once BASE_PATH . '/core/app/Services/PublishedAsset.php';
 require_once BASE_PATH . '/core/app/Core/StaticAssetServer.php';
 \App\Core\Config::load('config');
 
-$__requestPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
-$__requestPath = rawurldecode($__requestPath);
-$__adminRequest = $__requestPath === '/admin' || str_starts_with($__requestPath, '/admin/');
+$__rawRequestPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+$__adminRequest = $__rawRequestPath === '/admin' || str_starts_with($__rawRequestPath, '/admin/');
 
-if ($__requestPath !== '/' && \App\Core\StaticAssetServer::serve(BASE_PATH, $__requestPath)) {
+// StaticAssetServer owns the one and only URL-decoding pass. Routing keeps the
+// raw path, matching Request::path and preventing cross-layer double decoding.
+if ($__rawRequestPath !== '/' && \App\Core\StaticAssetServer::serve(BASE_PATH, $__rawRequestPath)) {
     exit;
+}
+if (\App\Core\StaticAssetServer::mustBlockRequest(BASE_PATH, $__rawRequestPath)) {
+    http_response_code(404);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('Not Found');
 }
 
 if ($__adminRequest) {
