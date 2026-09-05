@@ -2,32 +2,18 @@ http://127.0.0.1:5555 {
 	root * .
 	encode zstd gzip
 
-	@private {
-		path /core/* /runtime/* /.env* /config.php /Caddyfile
-		path /README.md /CHANGELOG.md
-	}
-	handle @private {
-		respond 404
-	}
-
+	# 只把公开资源当静态文件。其余全部进 PHP，由程序拦截 SQLite / .env / 源码。
 	@publicAssets {
 		path /admin/assets/* /themes/* /plugins/* /uploads/*
 	}
 	handle @publicAssets {
-		file_server
-	}
-
-	@admin {
-		path /admin /admin/*
-	}
-	handle @admin {
-		rewrite * /admin/index.php
-		php_fastcgi 127.0.0.1:9000
+		file_server {
+			hide *.sqlite *.sqlite3 .env* .git
+		}
 	}
 
 	handle {
-		try_files {path} /index.php
+		rewrite * /index.php
 		php_fastcgi 127.0.0.1:9000
-		file_server
 	}
 }

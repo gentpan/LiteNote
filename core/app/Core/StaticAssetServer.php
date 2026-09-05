@@ -57,7 +57,7 @@ final class StaticAssetServer
     public static function resolveFile(string $basePath, string $requestPath): ?string
     {
         $path = self::normalizePath($requestPath);
-        if (!self::isAllowedPath($path)) {
+        if (SensitivePathGuard::isBlocked($path) || !self::isAllowedPath($path)) {
             return null;
         }
 
