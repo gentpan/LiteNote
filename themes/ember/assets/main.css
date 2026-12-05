@@ -3684,6 +3684,9 @@ html[data-theme="dark"] .nav-pill::after {
 .nav-drawer > * {
     min-height: 0;
 }
+.nav-pill.nav-open .nav-drawer > * {
+    min-height: max-content;
+}
 .nav-pill.nav-open {
     border-radius: var(--radius-xl);
 }
@@ -6031,7 +6034,7 @@ body.site-search-open {
     align-items: flex-start;
     justify-content: flex-start;
     min-width: 0;
-    min-height: 126px;
+    min-height: 0;
     padding: var(--sp-16);
     color: rgba(255, 255, 255, 0.82);
     text-decoration: none;
@@ -8725,7 +8728,7 @@ html[data-theme="dark"] .archive-page .archive-heat-legend .level-4 {
     .site-nav-bar .nav-pill .nav-cat-item {
         align-items: center;
         justify-content: center;
-        min-height: 112px;
+        min-height: 0;
         padding: var(--sp-14) var(--sp-10);
         text-align: center;
         background: rgba(var(--cat-color, 130, 130, 140), 0.18);
@@ -10309,6 +10312,7 @@ html[data-theme="dark"] {
     }
 
     .site-nav-bar > .nav-pill,
+    .site-nav-bar > .nav-pill.nav-open,
     body.nav-scrolled .site-nav-bar > .nav-pill,
     body.nav-scrolled .site-nav-bar > .nav-pill.nav-open {
         flex: 0 1 auto;
@@ -10316,10 +10320,43 @@ html[data-theme="dark"] {
         max-width: calc(100vw - 48px);
     }
 
+    /* 抽屉跟菜单行同宽，分类卡片在内部换行，不再把胶囊撑成正文栏宽度 */
+    .site-nav-bar .nav-drawer,
+    body.nav-scrolled .site-nav-bar .nav-drawer {
+        box-sizing: border-box;
+        width: 0;
+        min-width: 100%;
+        max-width: 100%;
+        max-height: none;
+        overflow: hidden;
+    }
+
+    .site-nav-bar .nav-pill.nav-open .nav-drawer,
+    body.nav-scrolled .site-nav-bar .nav-pill.nav-open .nav-drawer {
+        grid-template-rows: 1fr;
+        height: auto;
+        max-height: none;
+        overflow: hidden;
+    }
+
+    .site-nav-bar .nav-drawer-inner,
+    .site-nav-bar .nav-cat-list {
+        max-height: none;
+        overflow: visible;
+    }
+
+    .site-nav-bar .nav-pill.nav-open .nav-drawer-inner,
+    body.nav-scrolled .site-nav-bar .nav-pill.nav-open .nav-drawer-inner {
+        min-height: auto;
+        height: auto;
+        max-height: none;
+        overflow: visible;
+    }
+
     .site-nav-bar > .nav-pill.nav-open,
     body.nav-scrolled .site-nav-bar > .nav-pill.nav-open {
-        width: min(var(--content-width), calc(100vw - 48px)) !important;
-        max-width: min(var(--content-width), calc(100vw - 48px));
+        height: auto;
+        max-height: none;
     }
 }
 
